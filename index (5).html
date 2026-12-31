@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Новогодний баттл</title>
+<script src="peerjs.min.js"></script>
+<script src="qrcode.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0}
+body{min-height:100vh;background:radial-gradient(at 20% 0,#14306b,#061130 55%,#033b2c) fixed;color:#fff8e6;font:600 clamp(16px,1.5vw,28px) system-ui;text-align:center;padding:1em}
+h1,h2,.big{font-family:Georgia,serif;color:#ffd66b;text-shadow:0 0 24px #ffc83d88}
+h1{font-size:clamp(30px,5vw,90px)}
+button,input{font:inherit;border-radius:14px;border:2px solid #ffd66b;padding:.5em 1em;margin:.25em;background:#10245a;color:#fff}
+button{cursor:pointer}.g{background:#12764a}.r{background:#97213a}
+.card{max-width:1200px;margin:.8em auto;padding:1em;border:3px double #ffd66b;border-radius:24px;background:#08173bdd;animation:in .6s}
+.sup .card{background:#3d0d24ee;box-shadow:0 0 50px #ffd66b}
+.q{font-size:clamp(24px,3.6vw,64px);margin:.4em}.big{font-size:2.4em}
+.opts{display:grid;grid-template-columns:1fr 1fr;gap:.5em;margin:.6em 0}.opts>*{margin:0;padding:.6em;border:2px solid #ffd66b;border-radius:14px;background:#10245a}.opts .g{background:#12764a}.opts .no{opacity:.35;text-decoration:line-through}
+.row{display:flex;flex-wrap:wrap;justify-content:center;gap:.6em}
+.p{flex:1;min-width:130px;max-width:260px;border:2px solid #ffd66b;border-radius:14px;padding:.4em;background:#061130cc;overflow-wrap:anywhere}
+.p b{display:block;font-size:1.8em;color:#ffd66b}
+#buzz{width:min(80vw,340px);height:min(80vw,340px);border-radius:50%;font-size:2em;background:radial-gradient(#ff5d6c,#a80f2d);box-shadow:0 0 50px #ff5d6c;margin:1em}
+#buzz.off{filter:grayscale(.8) brightness(.6);box-shadow:none}
+#fx{position:fixed;inset:0;pointer-events:none;z-index:5}
+.lights{letter-spacing:1.2em;white-space:nowrap;overflow:hidden;animation:tw 1s infinite alternate}
+#flash{position:fixed;top:35%;left:0;right:0;font-size:3em;z-index:6;pointer-events:none}
+#flash div{display:inline-block;background:#97213af2;border:4px solid #ffd66b;border-radius:20px;padding:.3em 1em;animation:pop 2.5s forwards}
+@keyframes in{from{opacity:0;transform:translateY(30px)}}
+@keyframes tw{to{filter:hue-rotate(120deg) brightness(.6)}}
+@keyframes pop{0%{transform:scale(0)}15%,80%{transform:scale(1)}100%{opacity:0}}
+</style></head><body>
+<div class="lights">🔴🟡🟢🔵🔴🟡🟢🔵🔴🟡🟢🔵🔴🟡🟢🔵🔴🟡🟢🔵</div>
+<canvas id="fx"></canvas><div id="flash"></div><div id="app"></div>
+<script src="questions.js?v=2"></script>
+<script>
+
+const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const params=new URLSearchParams(location.search),player=params.get('r');
+const uid=localStorage.nbUid||(localStorage.nbUid=Math.random().toString(36).slice(2,10));
+let code=player||localStorage.nb3Room,R,link,conns=[],buzzed=false,seen,answers=false,view='';
+const now=()=>Date.now(),val=i=>i<10?100:i<20?200:i<25?300:500;
+const btn=(a,t,c='')=>`<button data-a="${a}" class="${c}">${t}</button>`;
+// Планшет ведущего хранит игру и решает, кто нажал первым; телефоны подключаются к нему напрямую
+const PID=()=>'nbattle-2027-'+code;
+function start(){$('#app').innerHTML=`<div class="card"><h1>Новогодний баттл</h1><p>30 вопросов. Море эмоций. Только один победитель!</p>${btn('create','Создать игру','r')}</div>`}
+function tx(f){const r=JSON.parse(JSON.stringify(R));r.players=r.players||{};if(f(r)===false)return false;R=r;publish();return true}
+function publish(){localStorage.nb3State=JSON.stringify(R);conns.forEach(c=>c.open&&c.send(R));draw()}
+function serve(){const peer=new Peer(PID());
+ peer.on('connection',c=>{c.on('open',()=>{conns.push(c);c.send(R)});c.on('close',()=>conns=conns.filter(z=>z!=c));
+  c.on('data',m=>{if(m.t=='buzz')buzz(m.u);if(m.t=='join')join(m.u,m.n)})});
+ peer.on('disconnected',()=>setTimeout(()=>!peer.destroyed&&peer.reconnect(),2000));
+ peer.on('error',e=>{if(e.type=='unavailable-id'){peer.destroy();setTimeout(serve,3000)}});
+ draw()}
+function connect(){$('#app').innerHTML='<div class="card"><h2>Подключаемся…</h2><p>Планшет ведущего должен быть включён</p></div>';
+ const peer=new Peer();let done=false;
+ const retry=()=>{if(done)return;done=true;link=null;peer.destroy();setTimeout(connect,2000)};
+ const wait=setTimeout(retry,10000);
+ peer.on('open',()=>{const c=peer.connect(PID(),{reliable:true});
+  c.on('open',()=>{clearTimeout(wait);link=c});
+  c.on('data',d=>{R=d;draw();const mine=R.g.phase=='answer'&&R.g.w==uid;if(mine&&!buzzed&&navigator.vibrate)navigator.vibrate(150);buzzed=mine});
+  c.on('close',retry)});
+ peer.on('error',()=>{clearTimeout(wait);retry()})}
+function join(u,n){n=String(n).slice(0,16);tx(r=>{if(!r.players[u]&&Object.keys(r.players).length>=6)return false;r.players[u]={name:n,score:(r.players[u]||{}).score||0}})}
+if(player)connect();else if(code&&localStorage.nb3State){R=JSON.parse(localStorage.nb3State);serve()}else start();
+function event(r,k,u,d){r.ev={id:now()+Math.random(),k,u:u||'',d:d||0}}
+function score(r,u,d){const p=r.players[u],real=Math.max(0,p.score+d)-p.score;p.score+=real;r.log=(r.log||[]).concat({u,d:real});return real}
+function go(r,phase){r.g.phase=phase;r.g.s++;r.g.t=now()}
+function question(r,i){r.g.i=i;r.g.w='';r.g.tried={};r.g.x={};r.g.fs={};r.g.last=false;r.g.note='';go(r,'ready');if(i==25)event(r,'super')}
+function buzz(u){tx(r=>{const g=r.g;if(!r.players[u])return false;
+ if(g.phase=='ready'){g.fs=g.fs||{};if(g.fs[u])return false;g.fs[u]=true;event(r,'fs',u,score(r,u,-50))}
+ else if(g.phase=='open'&&!(g.tried||{})[u]){g.w=u;go(r,'answer');event(r,'buzz',u)}
+ else return false})}
+function judge(ok,s){tx(r=>{const g=r.g;if(g.s!=s||g.phase!='answer')return false;const u=g.w;
+ if(ok){event(r,'ok',u,score(r,u,val(g.i)));go(r,'result');return}
+ event(r,'bad',u,score(r,u,-50));g.tried=g.tried||{};g.tried[u]=true;g.w='';
+ if(g.last)go(r,'result');
+ else if(Object.keys(r.players).every(k=>g.tried[k])){lastChance(r)}
+ else go(r,'open')})}
+function lastChance(r){r.g.last=true;r.g.tried={};go(r,'open');event(r,'last')}
+function host(a,s){if(a=='wrong')return judge(false,s);
+ if(a.startsWith('pick:')){const k=+a.slice(5),ok=k==Q[R.g.i][5];if(!ok&&R.g.phase=='answer'&&R.g.s==s){R.g.x=R.g.x||{};R.g.x[k]=true}return judge(ok,s)}
+ tx(r=>{const g=r.g;if(a=='undo'){const e=(r.log||[]).pop();if(!e||!r.players[e.u])return false;r.players[e.u].score=Math.max(0,r.players[e.u].score-e.d);event(r,'undo',e.u,-e.d);return}
+ if(g.s!=s)return false;
+ if(a=='start'){if(Object.keys(r.players).length<3)return false;question(r,0)}
+ else if(a=='show')go(r,'open');
+ else if(a=='skip'){if(!g.last&&Object.keys(g.tried||{}).length)lastChance(r);else go(r,'result')}
+ else if(a=='next'){if(g.i==29){go(r,'final')}else if((g.i+1)%5==0&&g.phase=='result')go(r,'board');else question(r,g.i+1)}
+ else if(a=='again'){Object.values(r.players).forEach(p=>p.score=0);r.log=[];go(r,'lobby')}})}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');sound();if(!b)return;const a=b.dataset.a;
+ if(a=='create'){code=String(Math.floor(10000+Math.random()*90000));localStorage.nb3Room=code;R={g:{phase:'lobby',s:0,i:0},players:{}};localStorage.nb3State=JSON.stringify(R);serve()}
+ else if(a=='reset'){if(confirm('Начать всё заново?')){delete localStorage.nb3Room;delete localStorage.nb3State;location.href=location.pathname}}
+ else if(a=='forget'){delete localStorage.nb3Room;delete localStorage.nb3State;location.href=location.pathname}
+ else if(a=='join'){const n=$('#name').value.trim();if(n&&link){link.send({t:'join',u:uid,n});if(Object.keys(R.players||{}).length>=6)alert('Уже 6 игроков')}}
+ else if(a=='buzz')link&&link.send({t:'buzz',u:uid});
+ else if(a=='ans'){answers=!answers;view='';draw()}
+ else host(a,R.g.s)});
+function table(){return '<div class="row">'+Object.values(R.players||{}).sort((a,b)=>b.score-a.score).map(p=>`<div class="p">${esc(p.name)}<b>${p.score}</b></div>`).join('')+'</div>'}
+function draw(){const g=R.g,P=R.players||{},me=P[uid],name=u=>P[u]?esc(P[u].name):'';effects();
+ document.body.className=g.i>=25&&!['lobby','final'].includes(g.phase)?'sup':'';
+ if(player){
+  if(!me){if(!$('#name'))$('#app').innerHTML=`<div class="card"><h2>Комната ${esc(code)}</h2><input id="name" maxlength="16" placeholder="Ваше имя">${btn('join','Войти','g')}</div>`;return}
+  let t,on=false;
+  if(g.phase=='lobby')t='Ты в игре! Ждём начала шоу';
+  else if(g.phase=='ready')t=(g.fs||{})[uid]?'Ты поторопился! −50 баллов':'Жди сигнала…';
+  else if(g.phase=='open'){on=!(g.tried||{})[uid];t=on?(g.last?'Последний шанс!':'Нажми, чтобы ответить!'):'Отвечают соперники'}
+  else if(g.phase=='answer')t=g.w==uid?'Ты первый! Готовься отвечать!':'Соперник оказался быстрее: '+name(g.w);
+  else if(g.phase=='final')t='Игра окончена! Смотри на главный экран';
+  else t='Смотри на главный экран';
+  const ev=R.ev;if(ev&&ev.u==uid&&ev.d&&g.phase!='ready')t+=`<br>Последнее изменение: ${ev.d>0?'+':''}${ev.d}`;
+  $('#app').innerHTML=`<h2>${esc(me.name)}</h2><p class="big">${me.score}</p><p>${t}</p>${['ready','open','answer'].includes(g.phase)?`<button id="buzz" data-a="buzz" class="${on?'':'off'}">ЖМИ!</button>`:''}`;return}
+ if(g.phase=='lobby'){const url=location.origin+location.pathname+'?r='+code,n=Object.keys(P).length;
+  $('#app').innerHTML=`<h1>Новогодний баттл</h1><div class="card"><div id="qr" style="display:inline-block;background:#fff;padding:12px"></div><p class="big">${code}</p><p>Отсканируйте QR-код камерой телефона</p>${table()}${n>=3?btn('start','Начать игру','r'):`<p>Нужно ещё игроков: ${3-n}</p>`}${btn('forget','Новая комната')}</div>`;
+  new QRCode($('#qr'),{text:url,width:240,height:240});return}
+ if(g.phase=='final'){const s=Object.values(P).sort((a,b)=>b.score-a.score),top=s[0].score,w=s.filter(p=>p.score==top),ranks=[...new Set(s.map(p=>p.score))];
+  $('#app').innerHTML=`<h1>Игра окончена!</h1><div class="card"><h2>${w.length>1?'Ничья! Победители':'Победитель'} Новогоднего баттла!</h2><p class="big">👑 ${w.map(p=>esc(p.name)).join(' и ')}</p>${s.map((p,i)=>`<p style="animation:in ${.8+i*.6}s">${ranks.indexOf(p.score)+1} место: ${esc(p.name)}, ${p.score}</p>`).join('')}${btn('again','Сыграть ещё раз','g')}${btn('undo','Отменить начисление')}</div>`;return}
+ const [q,o1,o2,o3,o4,right,c]=Q[g.i];let body='';
+ if(g.phase=='board')body=`<h2>Таблица лидеров</h2>${table()}${btn('next',g.i==24?'Начать суперфинал':'Дальше','g')}`;
+ else{const title=g.i==25&&g.phase=='ready'?'<h1>Начинается суперфинал!</h1>':g.last&&g.phase!='result'?'<h1>Последний шанс!</h1>':'';
+  body=title+`<p>${val(g.i)} баллов</p><p class="q">${g.phase=='ready'?'Приготовьтесь! Не нажимайте раньше времени':q}</p><p class="big" id="tm"></p>`;
+  if(g.phase!='ready')body+='<div class="opts">'+[o1,o2,o3,o4].map((o,i)=>{const k=i+1,bad=(g.x||{})[k],cls=g.phase=='result'&&k==right?'g':bad?'no':'',label='АБВГ'[i]+'. '+o;return g.phase=='answer'&&!bad?btn('pick:'+k,label):`<div class="opt ${cls}">${label}</div>`}).join('')+'</div>';
+  if(g.phase=='ready')body+=btn('show','Показать вопрос','g');
+  if(g.phase=='open')body+=`<span id="skip" hidden>${btn('skip',!g.last&&Object.keys(g.tried||{}).length?'Последний шанс':'Пропустить вопрос')}</span>`;
+  if(g.phase=='answer')body+=`<p class="big">Отвечает ${name(g.w)}</p><p>Нажмите вариант, который назвал игрок</p>${btn('wrong','Не ответил','r')}`;
+  if(g.phase=='result')body+=`<p><i>${c}</i></p>${btn('next',g.i==29?'Церемония награждения':'Дальше','g')}`;
+  }
+ $('#app').innerHTML=`<h2>Новогодний баттл: вопрос ${g.i+1}/30</h2><progress max="30" value="${g.i+1}" style="width:60%"></progress><div class="card">${body}</div>${table()}${btn('undo','↩ Отменить начисление')}${btn('reset','Начать всё заново')}`}
+setInterval(()=>{if(player||!R||!$('#tm'))return;const g=R.g,left=Math.ceil((g.phase=='answer'?7:10)-(now()-g.t)/1000);
+ $('#tm').textContent=g.phase=='answer'?(left>0?left:'Время вышло!'):g.phase=='open'&&left>0?left:'';
+ if($('#skip'))$('#skip').hidden=left>0},200);
+// Звук
+let au,beat=0;
+function tone(f,d=.15,v=.08,w='triangle',delay=0){if(!au)return;const o=au.createOscillator(),g=au.createGain(),t=au.currentTime+delay;o.type=w;o.frequency.value=f;g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g).connect(au.destination);o.start(t);o.stop(t+d)}
+function sound(){if(!au){au=new(window.AudioContext||window.webkitAudioContext)();if(!player)music()}au.resume()}
+const tune=[659,659,659,0,659,659,659,0,659,784,523,587,659,0,0,0];
+function music(){const hot=R&&R.g.i>=25&&!['lobby','final'].includes(R.g.phase),f=hot?[110,0,117,0][beat%4]:tune[beat%16];
+ if(f&&!(R&&R.g.phase=='answer'))tone(f,.25,.04,hot?'sawtooth':'triangle');beat++;setTimeout(music,hot?170:270)}
+function effects(){const e=R.ev;if(seen===undefined){seen=e?e.id:0;return}if(!e||e.id==seen)return;seen=e.id;if(player)return;
+ const n=R.players&&R.players[e.u]?esc(R.players[e.u].name):'',d=(e.d>0?'+':'')+e.d;
+ const [text,notes]={fs:['ФАЛЬСТАРТ! '+n+' '+d,[200,150,200]],buzz:[n+'!',[880,1175]],ok:[n+' '+d,[523,659,784,1047]],bad:[n+' '+d,[220,160]],last:['ПОСЛЕДНИЙ ШАНС!',[440,554,659,880]],super:['СУПЕРФИНАЛ!',[196,233,294,392]],undo:['Отменено: '+n+' '+d,[330]]}[e.k];
+ $('#flash').innerHTML=`<div>${text}</div>`;notes.forEach((f,i)=>tone(f,.3,.15,'square',i*.14))}
+// Снег, золотые искры и конфетти
+const cv=$('#fx'),x=cv.getContext('2d'),F=Array.from({length:130},(_,i)=>({x:Math.random(),y:Math.random(),r:1+Math.random()*3,i}));
+(function snow(){cv.width=innerWidth;cv.height=innerHeight;const fin=R&&R.g.phase=='final';
+ F.forEach(f=>{f.y=(f.y+f.r*(fin?.002:.0005))%1;x.fillStyle=fin?`hsl(${f.i*47},90%,60%)`:f.i%5?'#ffffffaa':'#ffd66b';x.fillRect(f.x*cv.width+Math.sin(f.y*20+f.i)*12,f.y*cv.height,f.r*(fin?3:1),f.r*(fin?2:1))});requestAnimationFrame(snow)})();
+</script></body></html>
